@@ -62,7 +62,8 @@ def run_one(cond, seed, a):
     modes = [m for m in getattr(a, "prenorm_modes", "none").split(",") if m]
     model_root = Path(a.work_dir) / tag
     ckpt = f"/tmp/ckpt_{tag}"
-    cmd = [sys.executable, "scripts/train_l3.py", "--train", f"{a.data_dir}/train.csv",
+    train_file = getattr(a, "train_file", None) or f"{a.data_dir}/train.csv"
+    cmd = [sys.executable, "scripts/train_l3.py", "--train", train_file,
            "--val", f"{a.data_dir}/val.csv", "--out", str(model_root), "--seed", str(seed), "--ckpt-dir", ckpt,
            "--select", a.select]
     if COND_SOURCES[cond]:
@@ -91,6 +92,11 @@ def run_one(cond, seed, a):
                "metrics": first[1], "cascade": first[0]}
     res_path.parent.mkdir(parents=True, exist_ok=True)
     res_path.write_text(json.dumps(payload, indent=2))
+    keep = getattr(a, "keep_model_dir", None)
+    if keep:
+        dst = Path(keep) / tag
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(model_root / "final", dst, dirs_exist_ok=True)
     shutil.rmtree(model_root, ignore_errors=True)
     shutil.rmtree(ckpt, ignore_errors=True)
     return "done"
@@ -136,6 +142,8 @@ def main():
     ap.add_argument("--eval-dir", default=None, help="folder with the test sets to benchmark on (default: --data-dir)")
     ap.add_argument("--conds", default=None, help="comma list, e.g. C0_none,C3_both (default: all four)")
     ap.add_argument("--prenorm-modes", default="none", help="comma list of none,full: benchmark once per mode")
+    ap.add_argument("--train-file", default=None, help="alternative training CSV (default: <data-dir>/train.csv)")
+    ap.add_argument("--keep-model-dir", default=None, help="copy each trained model here instead of discarding it")
     ap.add_argument("--save-decisions", action="store_true", help="copy per-sample decision CSVs into results-dir/decisions")
     ap.add_argument("--work-dir", default="/content/sweep_work")
     ap.add_argument("--device", default="cuda")
