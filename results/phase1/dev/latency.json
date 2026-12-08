@@ -1,0 +1,35 @@
+{
+  "device": "cuda",
+  "gpu": "Tesla T4",
+  "L1": {
+    "median_ms": 0.03,
+    "p95_ms": 0.08,
+    "n": 100
+  },
+  "L2": {
+    "median_ms": 7.1,
+    "p95_ms": 9.68,
+    "n": 100
+  },
+  "L3": {
+    "median_ms": 9.55,
+    "p95_ms": 14.1,
+    "n": 100
+  },
+  "cascade_standard_docs": {
+    "median_ms": 17.18,
+    "p95_ms": 19.31,
+    "n": 100
+  },
+  "cascade_400_word_docs_truncating": {
+    "median_ms": 24.41,
+    "p95_ms": 28.07,
+    "n": 30
+  },
+  "cascade_400_word_docs_windowed": {
+    "median_ms": 111.92,
+    "p95_ms": 155.47,
+    "n": 30
+  },
+  "windows_per_400_word_doc": 6
+}

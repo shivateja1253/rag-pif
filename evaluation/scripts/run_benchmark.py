@@ -226,7 +226,7 @@ def main():
     ap.add_argument("--l3-subfolder", default="", help="e.g. experiments/v3")
     ap.add_argument("--tokenizer", default=None, help="defaults to --l3 (root tokenizer)")
     ap.add_argument("--no-l3", action="store_true", help="skip Layer 3 (evaluate L1+L2 only)")
-    ap.add_argument("--prenorm", choices=["none", "full"], default="none",
+    ap.add_argument("--prenorm", choices=["none", "full", "v2"], default="none",
                     help="normalization front-end applied to the text before scoring (scripts/textnorm.py)")
     ap.add_argument("--device", default="auto", help="auto | cpu | cuda (cpu is most deterministic)")
     ap.add_argument("--seed", type=int, default=0)
