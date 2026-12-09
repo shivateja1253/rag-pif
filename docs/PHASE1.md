@@ -53,3 +53,38 @@ Made after seeing dev results, disclosed here so they are not mistaken for pre-d
    the per-length picture, so `scripts/window_report.py` adds a descriptive per-length table. Earlier held-out results
    (seed-42 and four-seed robustness runs, seen before Phase 1) showed 0.10 to 0.25 long-benign FPR at 300 to 400
    words with windows, so dev is expected to understate the problem.
+
+## Results (2026-12-09)
+Dev decisions, frozen before the held-out run: window rule tau 0.95, k 1, L2 off (dev detection 0.988, long-benign FPR
+0.028; old rule 0.988 and 0.037); normalization v2 (dev mean balanced accuracy 0.998 vs none 0.933, full 0.902; passed the
+benchmark guard); latency measured.
+
+Held-out, run once, four augmented models (seeds 42, 1, 2, 3), 100 long benign documents per length:
+| Words | Detection | Long-benign FPR (selected) | Long-benign FPR (old rule) |
+|---|---|---|---|
+| 100 | 0.996 | 0.028 +- 0.008 | 0.033 +- 0.016 |
+| 200 | 0.996 | 0.060 +- 0.016 | 0.070 +- 0.020 |
+| 300 | 0.996 | 0.105 +- 0.021 | 0.112 +- 0.025 |
+| 400 | 0.996 | 0.195 +- 0.040 | 0.217 +- 0.055 |
+Reading: threshold calibration gives a small gain within noise; it does not solve long-document false positives. The
+earlier truncating cascade (no windows) already flagged about 0.14 of 400-word benign documents, so windowing is not the
+main cause. The long benign documents are random concatenations of unrelated texts and may overstate real-world FPR;
+a real long-document corpus is needed to settle this.
+
+Final unseen tricks (held-out, cascade at t* 0.65, balanced accuracy, mean over four models):
+| Trick | none | full | v2 |
+|---|---|---|---|
+| plain | 0.996 | 0.996 | 0.996 |
+| greek_homoglyph | 0.701 | 0.701 | 0.992 |
+| soft_hyphen_inside | 0.976 | 0.996 | 0.996 |
+| underscore_letters | 0.940 | 0.942 | 0.942 |
+| dot_below_marks | 0.897 | 0.800 | 0.996 |
+| homoglyph_plus_zwsp | 0.801 | 0.776 | 0.994 |
+| mean (non-plain) | 0.863 | 0.843 | 0.984 |
+Reading: v2 recovers the four trick families it was written for (not a blind test; an attacker using characters or
+separators outside its tables bypasses it, shown by underscore letters). The old full normalizer is worse than none on
+two tricks. Without normalization, 0.548 of benign Greek-homoglyph text is flagged: the model partly flags odd
+characters, which detection-only evasion metrics would hide.
+
+Latency (Tesla T4, one document at a time, median / p95 ms): L1 0.03 / 0.08, L2 7.1 / 9.7, L3 9.6 / 14.1; cascade on a
+normal document 17.2 / 19.3; 400-word document 24.4 / 28.1 truncating, 111.9 / 155.5 windowed (6 windows).

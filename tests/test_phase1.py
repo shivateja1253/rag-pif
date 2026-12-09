@@ -102,3 +102,16 @@ def test_guard_verdict_flags_damage_to_the_standard_set():
     t = pd.DataFrame({"std_det": [0.99, 0.99, 0.95], "std_fpr": [0.01, 0.01, 0.01], "adv_fpr": [0.2, 0.2, 0.2],
                       "ood_fpr": [0.0, 0.0, 0.0], "evasion_det": [0.9, 0.99, 0.99]}, index=["none", "full", "v2"])
     assert verdict(t) == {"full": True, "v2": False}
+
+
+def test_summarize_final_tricks_aggregates_over_models(tmp_path):
+    import json
+    from summarize_final_tricks import aggregate, SYSTEM
+    for s, v in enumerate([0.8, 1.0]):
+        d = tmp_path / f"m{s}" / "robustness_x"
+        d.mkdir(parents=True)
+        blk = {"tricks": ["plain", "a"], "detection": {SYSTEM: [1.0, v]}, "fpr": {SYSTEM: [0.0, 0.1]},
+               "bacc": {SYSTEM: [1.0, v]}}
+        (d / "robustness.json").write_text(json.dumps({"tricks": {"v2": blk}}))
+    agg, n = aggregate([str(tmp_path / "m0"), str(tmp_path / "m1")])
+    assert n == 2 and abs(agg["v2"]["a"]["bacc"][0] - 0.9) < 1e-9 and abs(agg["v2"]["a"]["bacc"][1] - 0.1) < 1e-9
