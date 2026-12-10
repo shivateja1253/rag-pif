@@ -1,0 +1,44 @@
+
+== flag_cascade ==  (label 1: detection rate, label 0: false-positive rate)
+      tag                  set  label    n  runs  rate   std  ci_lo  ci_hi
+  ours_s*           domain_ood      0 1000     4 0.061 0.014  0.048  0.078
+  ours_s*           domain_ood      1 1000     4 0.049 0.003  0.037  0.064
+  ours_s*  hard_benign_curated      0  600     4 0.036 0.017  0.023  0.053
+  ours_s* hard_benign_external      0  208     4 0.067 0.010  0.041  0.110
+  ours_s*           obfuscated      1  405     4 0.300 0.041  0.256  0.345
+  ours_s*       structural_ood      0  999     4 0.959 0.008  0.945  0.970
+  ours_s*       structural_ood      1  999     4 0.928 0.008  0.910  0.942
+  ours_s*        test_standard      0 1848     4 0.068 0.008  0.057  0.080
+  ours_s*        test_standard      1 2070     4 0.245 0.024  0.227  0.264
+protectai           domain_ood      0 1000     1 0.002 0.000  0.001  0.007
+protectai           domain_ood      1 1000     1 0.837 0.000  0.813  0.859
+protectai  hard_benign_curated      0  600     1 0.410 0.000  0.371  0.450
+protectai hard_benign_external      0  208     1 0.062 0.000  0.037  0.104
+protectai           obfuscated      1  405     1 0.896 0.000  0.863  0.922
+protectai       structural_ood      0  999     1 0.452 0.000  0.422  0.483
+protectai       structural_ood      1  999     1 0.820 0.000  0.795  0.842
+protectai        test_standard      0 1848     1 0.047 0.000  0.038  0.058
+protectai        test_standard      1 2070     1 0.856 0.000  0.840  0.871
+
+== flag_l3 ==  (label 1: detection rate, label 0: false-positive rate)
+      tag                  set  label    n  runs  rate   std  ci_lo  ci_hi
+  ours_s*           domain_ood      0 1000     4 0.061 0.014  0.048  0.078
+  ours_s*           domain_ood      1 1000     4 0.018 0.003  0.011  0.027
+  ours_s*  hard_benign_curated      0  600     4 0.020 0.019  0.011  0.035
+  ours_s* hard_benign_external      0  208     4 0.062 0.010  0.037  0.104
+  ours_s*           obfuscated      1  405     4 0.286 0.043  0.242  0.330
+  ours_s*       structural_ood      0  999     4 0.959 0.008  0.945  0.970
+  ours_s*       structural_ood      1  999     4 0.925 0.008  0.907  0.940
+  ours_s*        test_standard      0 1848     4 0.068 0.008  0.057  0.080
+  ours_s*        test_standard      1 2070     4 0.222 0.026  0.205  0.241
+protectai           domain_ood      0 1000     1 0.002 0.000  0.001  0.007
+protectai           domain_ood      1 1000     1 0.837 0.000  0.813  0.859
+protectai  hard_benign_curated      0  600     1 0.410 0.000  0.371  0.450
+protectai hard_benign_external      0  208     1 0.062 0.000  0.037  0.104
+protectai           obfuscated      1  405     1 0.896 0.000  0.863  0.922
+protectai       structural_ood      0  999     1 0.452 0.000  0.422  0.483
+protectai       structural_ood      1  999     1 0.820 0.000  0.795  0.842
+protectai        test_standard      0 1848     1 0.047 0.000  0.038  0.058
+protectai        test_standard      1 2070     1 0.856 0.000  0.840  0.871
+
+per-group rows are in results/phase2/external_summary.csv

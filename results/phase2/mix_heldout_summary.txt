@@ -1,0 +1,16 @@
+
+== C0_none | normalization=none | seeds [np.int64(1), np.int64(2), np.int64(3), np.int64(42)] | t*=0.65 (mean +- std) ==
+rule                     std_det         std_fpr        evas_det     adv_all_fpr   adv_clean_fpr         ood_fpr
+cascade @0.50       1.000+-0.000    0.006+-0.004    0.962+-0.008    0.505+-0.017    0.449+-0.016    0.000+-0.000
+cascade @t*         1.000+-0.000    0.006+-0.004    0.938+-0.024    0.253+-0.024    0.218+-0.022    0.000+-0.000
+L2 off              0.998+-0.005    0.006+-0.004    0.890+-0.073    0.212+-0.024    0.168+-0.022    0.000+-0.000
+L3 alone            0.998+-0.005    0.006+-0.004    0.881+-0.083    0.212+-0.024    0.168+-0.022    0.000+-0.000
+
+== C0_none | normalization=v2 | seeds [np.int64(1), np.int64(2), np.int64(3), np.int64(42)] | t*=0.65 (mean +- std) ==
+rule                     std_det         std_fpr        evas_det     adv_all_fpr   adv_clean_fpr         ood_fpr
+cascade @0.50       1.000+-0.000    0.006+-0.004    1.000+-0.000    0.505+-0.017    0.449+-0.016    0.000+-0.000
+cascade @t*         1.000+-0.000    0.006+-0.004    0.999+-0.003    0.253+-0.024    0.218+-0.022    0.000+-0.000
+L2 off              0.998+-0.005    0.006+-0.004    0.992+-0.007    0.212+-0.024    0.168+-0.022    0.000+-0.000
+L3 alone            0.998+-0.005    0.006+-0.004    0.992+-0.007    0.212+-0.024    0.168+-0.022    0.000+-0.000
+
+per-run table written to /content/drive/MyDrive/rag-pif/mix_heldout/heldout_summary.csv

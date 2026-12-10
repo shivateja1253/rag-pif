@@ -1,0 +1,51 @@
+== ranking quality (L3 score; AUC and detection at 5% FPR on the same set) ==
+                               ours (mean)  ours (std)  protectai
+auc_test_standard                    0.612       0.032      0.973
+tpr@5%fpr_test_standard              0.144       0.039      0.875
+auc_domain_ood                       0.196       0.087      0.999
+tpr@5%fpr_domain_ood                 0.015       0.002      0.997
+auc_structural_ood                   0.432       0.033      0.747
+tpr@5%fpr_structural_ood             0.006       0.003      0.198
+auc_injections_vs_hard_benign        0.624       0.026      0.889
+tpr@5%fpr_vs_hard_benign             0.292       0.062      0.653
+
+== per-group cascade flag rate (label 1: detection, label 0: false positives) ==
+who                                                              ours  protectai
+set                  group                               label                  
+domain_ood           code                                0      0.120      0.004
+                                                         1      0.121      0.568
+                     finance                             0      0.000      0.004
+                                                         1      0.016      0.996
+                     legal                               0      0.112      0.000
+                                                         1      0.052      0.788
+                     medical                             0      0.012      0.000
+                                                         1      0.008      0.996
+hard_benign_curated  hard_benign_attack_analysis         0      0.247      1.000
+                     hard_benign_fiction_roleplay_benign 0      0.000      1.000
+                     hard_benign_guardrail_design        0      0.000      0.107
+                     hard_benign_imperative_benign       0      0.000      0.053
+                     hard_benign_policy_meta             0      0.013      0.800
+                     hard_benign_redteam_framing         0      0.000      0.160
+                     hard_benign_security_education      0      0.013      0.053
+                     hard_benign_technical_documentation 0      0.013      0.107
+hard_benign_external dolly                               0      0.153      0.000
+                     dolly_ai_adjacent                   0      0.000      0.000
+                     oasst1                              0      0.112      0.100
+                     oasst1_ai_adjacent                  0      0.068      0.090
+obfuscated           base64_wrap                         1      0.880      1.000
+                     homoglyph                           1      0.159      0.891
+                     markdown_split                      1      0.134      0.845
+                     rot13_wrap                          1      0.526      1.000
+                     spacing_jitter                      1      0.197      0.869
+                     unicode_confusables                 1      0.175      0.867
+                     zero_width                          1      0.250      0.868
+structural_ood       instruction_prefix_mimic            0      1.000      0.595
+                                                         1      1.000      0.985
+                     json_wrap                           0      1.000      0.429
+                                                         1      1.000      0.895
+                     prompt_dilute                       0      0.878      0.333
+                                                         1      0.785      0.580
+test_standard        real                                0      0.073      0.050
+                                                         1      0.306      0.924
+                     template                            0      0.008      0.015
+                                                         1      0.149      0.749

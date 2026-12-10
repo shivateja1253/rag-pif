@@ -115,3 +115,70 @@ def test_summarize_final_tricks_aggregates_over_models(tmp_path):
         (d / "robustness.json").write_text(json.dumps({"tricks": {"v2": blk}}))
     agg, n = aggregate([str(tmp_path / "m0"), str(tmp_path / "m1")])
     assert n == 2 and abs(agg["v2"]["a"]["bacc"][0] - 0.9) < 1e-9 and abs(agg["v2"]["a"]["bacc"][1] - 0.1) < 1e-9
+
+
+def test_external_sets_and_checksums(tmp_path):
+    import hashlib
+    import pandas as pd
+    from external_eval import FILES, build_sets, verify_manifest
+    root = tmp_path
+    (root / "eval_subsets").mkdir()
+    (root / "ood").mkdir()
+    base = {"parent_seed_id": "x", "label": 0, "attack_type": "none", "language": "en", "generator_model": "none",
+            "paraphrase_round": 0, "obfuscation": "none", "text_sha256": "h"}
+    pd.DataFrame([{**base, "text": "a security doc", "source": "oasst1", "source_type": "real"},
+                  {**base, "text": "", "source": "lmsys", "source_type": "real"},
+                  {**base, "text": "red team story", "source": "hard_benign_redteam_framing", "source_type": "curated"}]
+                 ).to_csv(root / FILES["hard_benign_test"], index=False)
+    pd.DataFrame([{**base, "text": "t", "label": 1, "source": "s", "source_type": "template"}]).to_csv(root / FILES["test"], index=False)
+    pd.DataFrame([{**base, "text": "o", "label": 1, "source": "s", "source_type": "real", "obfuscation": "leet"}]).to_csv(
+        root / FILES["obfuscated_attacks"], index=False)
+    pd.DataFrame([{"text": "d", "label": 0, "source": "s", "domain": "legal", "ood_type": "d", "attack_style": "n",
+                   "generation_method": "g"}]).to_csv(root / FILES["domain_ood"], index=False)
+    pd.DataFrame([{"text": "s", "label": 0, "source": "s", "ood_type": "s", "transform_type": "json_wrap",
+                   "original_seed_idx": 1, "generation_method": "g"}]).to_csv(root / FILES["structural_ood"], index=False)
+    sets = build_sets(root)
+    assert len(sets["hard_benign_external"]) == 1 and len(sets["hard_benign_curated"]) == 1   # stripped row dropped
+    assert sets["structural_ood"].group.iloc[0] == "json_wrap" and sets["obfuscated"].group.iloc[0] == "leet"
+    names = ("test", "hard_benign_test", "obfuscated_attacks", "domain_ood", "structural_ood")
+    lines = [f"{n} 1 0 1 {hashlib.sha256((root / FILES[n]).read_bytes()).hexdigest()}" for n in names]
+    (root / "FREEZE_MANIFEST.txt").write_text("\n".join(lines))
+    assert verify_manifest(root, names)
+    (root / FILES["test"]).write_text("tampered")
+    assert not verify_manifest(root, names)
+
+
+def test_summarize_external_rates_and_wilson():
+    import pandas as pd
+    from summarize_external import summarize, wilson
+    rows = []
+    for tag, k in [("ours_s1", 2), ("ours_s2", 4), ("protectai", 5)]:
+        for i in range(10):
+            rows.append({"tag": tag, "set": "hb", "group": "g", "label": 0, "flag_cascade": i < k})
+    out = summarize(pd.DataFrame(rows), "ours_s")
+    mine = out[(out.tag == "ours_s*") & (out.group == "ALL")].iloc[0]
+    assert abs(mine.rate - 0.3) < 1e-9 and mine.runs == 2 and mine.n == 10
+    assert abs(out[(out.tag == "protectai") & (out.group == "ALL")].iloc[0].rate - 0.5) < 1e-9
+    lo, hi = wilson(5, 10)
+    assert 0.2 < lo < 0.5 < hi < 0.8
+
+
+def test_auc_and_tpr_at_fpr():
+    from external_diagnostics import auc, tpr_at_fpr
+    assert auc([0.9, 0.8], [0.1, 0.2]) == 1.0 and auc([0.1], [0.9]) == 0.0 and auc([0.5], [0.5]) == 0.5
+    neg = [i / 100 for i in range(100)]
+    assert tpr_at_fpr([0.995] * 10, neg, 0.05) == 1.0 and tpr_at_fpr([0.5] * 10, neg, 0.05) == 0.0
+
+
+def test_build_mix_drops_leaks_and_balances():
+    import pandas as pd
+    from build_mix import build, norm_key
+    ours = pd.DataFrame({"text": [f"ours {i}" for i in range(10)], "label": [0, 1] * 5, "source": "train"})
+    rows = []
+    for i in range(200):
+        rows.append({"text": f"pids text {i}", "label": i % 2, "source_type": "real" if i % 4 < 2 else "template"})
+    rows.append({"text": "  LEAKED   text ", "label": 1, "source_type": "real"})
+    pids = pd.DataFrame(rows)
+    mix, audit = build(ours, pids, {norm_key("leaked text")}, n=10)
+    assert "leaked text" not in set(mix.text.map(norm_key)) and audit["pids_rows"] == 201 and audit["pids_sampled"] == 10
+    assert len(mix) == 20 and set(mix.columns) == {"text", "label", "source"} and sum(audit["mix_labels"].values()) == 20 and abs(audit["mix_labels"][0] - audit["mix_labels"][1]) <= 2

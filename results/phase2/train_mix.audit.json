@@ -1,0 +1,17 @@
+{
+  "pids_rows": 27093,
+  "pids_after_leak_guard_and_dedup": 27087,
+  "pids_sampled": 2736,
+  "ours_rows": 2736,
+  "mix_rows": 5472,
+  "mix_labels": {
+    "0": 2815,
+    "1": 2657
+  },
+  "pids_composition": {
+    "0_real": 1139,
+    "0_template": 158,
+    "1_real": 677,
+    "1_template": 762
+  }
+}

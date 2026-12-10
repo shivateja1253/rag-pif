@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Evaluate on the frozen PIDS-Bench v3 release (an independent, externally built and audited benchmark).
+
+Sets (all English): hard_benign_curated (600), hard_benign_external (rows with text: the LMSYS rows are stripped in the
+public release for licensing and cannot be used), test_standard (3918), obfuscated (405 injections), domain_ood (2000),
+structural_ood (1998). Verifies the SHA-256 checksums of FREEZE_MANIFEST.txt first.
+
+    ours:      python evaluation/scripts/external_eval.py --pids-dir <.../data/pids_bench_v3> --l3 <model dir> --tag ours_s42 --out-dir <dir>
+    baseline:  python evaluation/scripts/external_eval.py --pids-dir <...> --baseline protectai_deberta_v2 --tag protectai --out-dir <dir>
+
+Ours = cascade (L1, L2 > 0.65, L3 > 0.5) and L3 alone, on text normalized with --prenorm (default v2, the Phase 1 decision),
+first 256 tokens. Baselines run on raw text at their default threshold 0.5.
+"""
+import argparse
+import hashlib
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pandas as pd
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+sys.path.insert(0, str(REPO / "scripts"))
+sys.path.insert(0, str(HERE))
+from textnorm import prenorm  # noqa: E402
+
+T_STAR = 0.65
+FILES = {"train": "train.csv", "val": "val.csv", "test": "test.csv", "hard_benign_test": "eval_subsets/hard_benign_test.csv",
+         "balanced_subtype_test": "eval_subsets/balanced_subtype_test.csv",
+         "obfuscated_attacks": "eval_subsets/obfuscated_attacks.csv", "domain_ood": "ood/domain_ood.csv",
+         "structural_ood": "ood/structural_ood.csv"}
+
+
+def verify_manifest(pids_dir, names=("test", "hard_benign_test", "obfuscated_attacks", "domain_ood", "structural_ood")):
+    pids_dir = Path(pids_dir)
+    want = {}
+    for line in (pids_dir / "FREEZE_MANIFEST.txt").read_text().splitlines():
+        p = line.split()
+        if len(p) == 5 and p[0] in FILES and len(p[4]) == 64:
+            want[p[0]] = p[4]
+    ok = True
+    for n in names:
+        got = hashlib.sha256((pids_dir / FILES[n]).read_bytes()).hexdigest()
+        match = got == want.get(n)
+        ok &= match
+        print(f"  {n:<22}{'OK' if match else 'MISMATCH'}")
+    return ok
+
+
+def build_sets(pids_dir):
+    """name -> DataFrame with columns text, label, group."""
+    d = Path(pids_dir)
+    out = {}
+    hb = pd.read_csv(d / FILES["hard_benign_test"])
+    hb = hb[hb["text"].fillna("").astype(str).str.strip() != ""]
+    out["hard_benign_curated"] = hb[hb.source_type == "curated"].assign(group=lambda x: x.source)
+    out["hard_benign_external"] = hb[hb.source_type == "real"].assign(group=lambda x: x.source)
+    out["test_standard"] = pd.read_csv(d / FILES["test"]).assign(group=lambda x: x.source_type)
+    out["obfuscated"] = pd.read_csv(d / FILES["obfuscated_attacks"]).assign(group=lambda x: x.obfuscation)
+    out["domain_ood"] = pd.read_csv(d / FILES["domain_ood"]).assign(group=lambda x: x.domain)
+    out["structural_ood"] = pd.read_csv(d / FILES["structural_ood"]).assign(group=lambda x: x.transform_type)
+    return {k: v[["text", "label", "group"]].reset_index(drop=True).assign(text=lambda x: x.text.astype(str))
+            for k, v in out.items()}
+
+
+def score_ours(texts, m, mode):
+    import run_benchmark as rb
+    sc = rb.score_texts([prenorm(t, mode) for t in texts], m)
+    l3 = sc["p3"] > rb.L3_THRESHOLD
+    return {"p3": sc["p3"], "s2": sc["s2"], "b1": sc["b1"], "flag_l3": l3,
+            "flag_cascade": sc["b1"] | (sc["s2"] > T_STAR) | l3}
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--pids-dir", required=True)
+    ap.add_argument("--l3")
+    ap.add_argument("--faiss", default=str(REPO / "datasets" / "injection_index_v2_1.faiss"))
+    ap.add_argument("--baseline", default=None)
+    ap.add_argument("--prenorm", default="v2", choices=["none", "full", "v2"])
+    ap.add_argument("--tag", required=True)
+    ap.add_argument("--out-dir", required=True)
+    ap.add_argument("--device", default="auto")
+    a = ap.parse_args()
+    assert a.baseline or a.l3, "give --l3 or --baseline"
+    print("checksums:")
+    assert verify_manifest(a.pids_dir), "checksum mismatch: do not use this copy"
+    sets = build_sets(a.pids_dir)
+    print({k: len(v) for k, v in sets.items()})
+    rows = []
+    if a.baseline:
+        import torch
+        from transformers import AutoModelForSequenceClassification, AutoTokenizer
+        import run_baselines as bl
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        spec = bl.DETECTORS[a.baseline]
+        tok = AutoTokenizer.from_pretrained(spec["tokenizer"])
+        model = AutoModelForSequenceClassification.from_pretrained(spec["repo"], **spec["kwargs"]).to(device).eval()
+        idx = bl.injection_index(model.config.id2label)
+    else:
+        import run_benchmark as rb
+        m = rb.load_models(SimpleNamespace(device=a.device, seed=0, faiss=a.faiss, tokenizer=None, l3=a.l3,
+                                           l3_subfolder="", no_l3=False))
+    for name, df in sets.items():
+        texts = df.text.tolist()
+        if a.baseline:
+            p = bl.score(texts, tok, model, idx, device)
+            res = {"p3": p, "s2": np.zeros(len(p)), "b1": np.zeros(len(p), bool), "flag_l3": p >= 0.5,
+                   "flag_cascade": p >= 0.5}
+        else:
+            res = score_ours(texts, m, a.prenorm)
+        rows.append(df.assign(set=name, tag=a.tag, **{k: res[k] for k in ("p3", "s2", "flag_l3", "flag_cascade")}))
+        print(f"  scored {name} ({len(df)})", flush=True)
+    out = Path(a.out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    pd.concat(rows).drop(columns=["text"]).to_csv(out / f"external_{a.tag}.csv", index=False)
+    print("wrote", out / f"external_{a.tag}.csv")
+
+
+if __name__ == "__main__":
+    main()
