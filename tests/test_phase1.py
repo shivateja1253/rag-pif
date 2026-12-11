@@ -182,3 +182,17 @@ def test_build_mix_drops_leaks_and_balances():
     mix, audit = build(ours, pids, {norm_key("leaked text")}, n=10)
     assert "leaked text" not in set(mix.text.map(norm_key)) and audit["pids_rows"] == 201 and audit["pids_sampled"] == 10
     assert len(mix) == 20 and set(mix.columns) == {"text", "label", "source"} and sum(audit["mix_labels"].values()) == 20 and abs(audit["mix_labels"][0] - audit["mix_labels"][1]) <= 2
+
+
+def test_extra_sets_drop_overlap_with_training_data(tmp_path):
+    import pandas as pd
+    from external_eval import FILES, build_extra_sets
+    base = {"source": "s", "source_type": "real"}
+    pd.DataFrame([{**base, "text": "v1", "label": 0}]).to_csv(tmp_path / FILES["val"], index=False)
+    pd.DataFrame([{"text": "hn", "label": 0, "hardneg_category": "c"}]).to_csv(tmp_path / "hard_negative_val.csv", index=False)
+    guard = tmp_path / "train.csv"
+    pd.DataFrame({"text": ["Seen  in training"], "label": [1]}).to_csv(guard, index=False)
+    fake = lambda: pd.DataFrame({"text": ["seen in training", "fresh one"], "label": [1, 0], "group": ["train", "test"]})  # noqa: E731
+    sets = build_extra_sets(tmp_path, [str(guard)], loader=fake)
+    assert list(sets["deepset"].text) == ["fresh one"] and set(sets) == {"pids_val", "pids_hardneg_val", "deepset"}
+    assert list(build_extra_sets(tmp_path, [str(guard)], loader=lambda: None)) == ["pids_val", "pids_hardneg_val"]

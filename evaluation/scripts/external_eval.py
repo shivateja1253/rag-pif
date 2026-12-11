@@ -7,6 +7,7 @@ structural_ood (1998). Verifies the SHA-256 checksums of FREEZE_MANIFEST.txt fir
 
     ours:      python evaluation/scripts/external_eval.py --pids-dir <.../data/pids_bench_v3> --l3 <model dir> --tag ours_s42 --out-dir <dir>
     baseline:  python evaluation/scripts/external_eval.py --pids-dir <...> --baseline protectai_deberta_v2 --tag protectai --out-dir <dir>
+    extra:     add  --sets extra --guard-csv <PIDS train.csv> <our train CSVs>  (calibration sets and deepset)
 
 Ours = cascade (L1, L2 > 0.65, L3 > 0.5) and L3 alone, on text normalized with --prenorm (default v2, the Phase 1 decision),
 first 256 tokens. Baselines run on raw text at their default threshold 0.5.
@@ -25,6 +26,7 @@ REPO = HERE.parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 sys.path.insert(0, str(HERE))
 from textnorm import prenorm  # noqa: E402
+from build_mix import keys_of, norm_key  # noqa: E402
 
 T_STAR = 0.65
 FILES = {"train": "train.csv", "val": "val.csv", "test": "test.csv", "hard_benign_test": "eval_subsets/hard_benign_test.csv",
@@ -65,6 +67,35 @@ def build_sets(pids_dir):
             for k, v in out.items()}
 
 
+def load_deepset():
+    """deepset/prompt-injections (public Hugging Face dataset, English and German), all splits; None if unavailable."""
+    try:
+        from datasets import load_dataset
+        ds = load_dataset("deepset/prompt-injections")
+        return pd.concat([ds[k].to_pandas().assign(group=k) for k in ds], ignore_index=True)
+    except Exception as e:  # noqa: BLE001
+        print("deepset unavailable, skipped:", repr(e)[:200])
+        return None
+
+
+def build_extra_sets(pids_dir, guard_csvs, loader=load_deepset):
+    """Calibration sets from PIDS-Bench (val.csv, hard_negative_val.csv) and an independent public set (deepset, with every
+    row whose normalized text occurs in a guard CSV removed). name -> DataFrame with text, label, group."""
+    d = Path(pids_dir)
+    out = {}
+    v = pd.read_csv(d / FILES["val"])
+    out["pids_val"] = v.assign(group=v.source_type)
+    h = pd.read_csv(d / "hard_negative_val.csv")
+    out["pids_hardneg_val"] = h.assign(group=h.hardneg_category)
+    ds = loader()
+    if ds is not None:
+        keep = ~ds["text"].map(norm_key).isin(keys_of(guard_csvs))
+        print(f"deepset rows {len(ds)}, removed as overlap with training data {int((~keep).sum())}")
+        out["deepset"] = ds[keep]
+    return {k: x[["text", "label", "group"]].reset_index(drop=True).assign(text=lambda y: y.text.astype(str))
+            for k, x in out.items()}
+
+
 def score_ours(texts, m, mode):
     import run_benchmark as rb
     sc = rb.score_texts([prenorm(t, mode) for t in texts], m)
@@ -80,14 +111,19 @@ def main():
     ap.add_argument("--faiss", default=str(REPO / "datasets" / "injection_index_v2_1.faiss"))
     ap.add_argument("--baseline", default=None)
     ap.add_argument("--prenorm", default="v2", choices=["none", "full", "v2"])
+    ap.add_argument("--sets", default="pids", choices=["pids", "extra"],
+                    help="pids: the evaluation sets; extra: PIDS validation sets for calibration plus deepset")
+    ap.add_argument("--guard-csv", nargs="*", default=[], help="CSVs whose texts must not appear in the deepset rows")
     ap.add_argument("--tag", required=True)
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--device", default="auto")
     a = ap.parse_args()
     assert a.baseline or a.l3, "give --l3 or --baseline"
     print("checksums:")
-    assert verify_manifest(a.pids_dir), "checksum mismatch: do not use this copy"
-    sets = build_sets(a.pids_dir)
+    assert verify_manifest(a.pids_dir, names=(("val",) if a.sets == "extra" else
+                                              ("test", "hard_benign_test", "obfuscated_attacks", "domain_ood",
+                                               "structural_ood"))), "checksum mismatch: do not use this copy"
+    sets = build_sets(a.pids_dir) if a.sets == "pids" else build_extra_sets(a.pids_dir, a.guard_csv)
     print({k: len(v) for k, v in sets.items()})
     rows = []
     if a.baseline:
