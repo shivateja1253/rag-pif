@@ -115,6 +115,21 @@ def build_heldout_sets(heldout_dir):
     return out
 
 
+def build_trick_sets(heldout_dir):
+    """Paired obfuscation test on our held-out half: every trick (scripts/tricks.py and scripts/tricks_final.py) applied to the same
+    English direct injections (label 1) and the same benign texts (standard benign + OOD, label 0). One set 'tricks', group = trick."""
+    import tricks
+    import tricks_final
+    h = build_heldout_sets(heldout_dir)
+    std, ood = h["heldout_standard"], h["heldout_ood"]
+    inj = std[(std.label == 1) & (std.group == "direct")].text.tolist()
+    ben = std[std.label == 0].text.tolist() + ood.text.tolist()
+    rows = []
+    for name, fn in {**tricks.TRICKS, **tricks_final.TRICKS}.items():
+        rows += [(fn(t), 1, name) for t in inj] + [(fn(t), 0, name) for t in ben]
+    return {"tricks": pd.DataFrame(rows, columns=["text", "label", "group"])}
+
+
 def score_ours(texts, m, mode):
     import run_benchmark as rb
     sc = rb.score_texts([prenorm(t, mode) for t in texts], m)
@@ -132,7 +147,7 @@ def main():
     ap.add_argument("--faiss", default=str(REPO / "datasets" / "injection_index_v2_1.faiss"))
     ap.add_argument("--baseline", default=None)
     ap.add_argument("--prenorm", default="v2", choices=["none", "full", "v2"])
-    ap.add_argument("--sets", default="pids", choices=["pids", "extra", "heldout"],
+    ap.add_argument("--sets", default="pids", choices=["pids", "extra", "heldout", "tricks"],
                     help="pids: the evaluation sets; extra: PIDS validation sets for calibration plus deepset; heldout: our held-out half")
     ap.add_argument("--guard-csv", nargs="*", default=[], help="CSVs whose texts must not appear in the deepset rows")
     ap.add_argument("--tag", required=True)
@@ -140,8 +155,8 @@ def main():
     ap.add_argument("--device", default="auto")
     a = ap.parse_args()
     assert a.baseline or a.l3 or a.model_dir, "give --l3, --baseline or --model-dir"
-    if a.sets == "heldout":
-        sets = build_heldout_sets(a.heldout_dir)
+    if a.sets in ("heldout", "tricks"):
+        sets = build_heldout_sets(a.heldout_dir) if a.sets == "heldout" else build_trick_sets(a.heldout_dir)
     else:
         assert a.pids_dir, "--pids-dir is required"
         print("checksums:")

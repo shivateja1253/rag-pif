@@ -30,18 +30,29 @@ def calibrate(hardneg_scores, grid=GRID, cap=FPR_CAP):
     return grid[-1]
 
 
+def load_runs(patterns):
+    """Concatenate external_<tag>.csv files; a tag found in several folders is loaded once (by file, never by row)."""
+    seen, parts = set(), []
+    for pat in patterns:
+        for f in sorted(glob.glob(pat)):
+            tag = Path(f).stem.replace("external_", "", 1)
+            if tag not in seen:
+                seen.add(tag)
+                parts.append(pd.read_csv(f))
+    return pd.concat(parts, ignore_index=True)
+
+
 def family(tag):
-    return "ours" if tag.startswith("ours_s") else "mix" if tag.startswith("mix_s") else tag
+    return "ours" if tag.startswith("ours_s") else "mix" if tag.startswith("mix_s") else "ft" if tag.startswith("ft_s") else tag
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--test-dirs", nargs="+", required=True)
-    ap.add_argument("--extra-dir", required=True)
+    ap.add_argument("--extra-dir", required=True, help="folder, or several folders separated by commas")
     a = ap.parse_args()
-    extra = pd.concat([pd.read_csv(f) for f in sorted(glob.glob(f"{a.extra_dir}/external_*.csv"))])
-    test = pd.concat([pd.read_csv(f) for d in a.test_dirs for f in sorted(glob.glob(f"{d}/external_*.csv"))]).drop_duplicates(
-        ["tag", "set", "group", "label", "p3", "s2"], ignore_index=True)
+    extra = load_runs([f"{d}/external_*.csv" for d in a.extra_dir.split(",")])
+    test = load_runs([f"{d}/external_*.csv" for d in a.test_dirs])
     rows, drows = [], []
     for tag in sorted(extra.tag.unique()):
         e = extra[extra.tag == tag]
