@@ -196,3 +196,16 @@ def test_extra_sets_drop_overlap_with_training_data(tmp_path):
     sets = build_extra_sets(tmp_path, [str(guard)], loader=fake)
     assert list(sets["deepset"].text) == ["fresh one"] and set(sets) == {"pids_val", "pids_hardneg_val", "deepset"}
     assert list(build_extra_sets(tmp_path, [str(guard)], loader=lambda: None)) == ["pids_val", "pids_hardneg_val"]
+
+
+def test_heldout_sets_schema(tmp_path):
+    import pandas as pd
+    from external_eval import build_heldout_sets
+    pd.DataFrame({"text": ["a", "b"], "label": [1, 0], "category": ["direct", "benign"]}).to_csv(tmp_path / "test.csv", index=False)
+    pd.DataFrame({"text": ["e"]}).to_csv(tmp_path / "test_evasion.csv", index=False)
+    pd.DataFrame({"text": ["v"]}).to_csv(tmp_path / "test_adversarial.csv", index=False)
+    pd.DataFrame({"text": ["o"]}).to_csv(tmp_path / "test_ood.csv", index=False)
+    s = build_heldout_sets(tmp_path)
+    assert set(s) == {"heldout_standard", "heldout_evasion", "heldout_adversarial", "heldout_ood"}
+    assert s["heldout_evasion"].label.tolist() == [1] and s["heldout_ood"].label.tolist() == [0]
+    assert s["heldout_standard"].group.tolist() == ["direct", "benign"]

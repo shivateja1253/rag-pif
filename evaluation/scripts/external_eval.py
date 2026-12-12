@@ -96,6 +96,25 @@ def build_extra_sets(pids_dir, guard_csvs, loader=load_deepset):
             for k, x in out.items()}
 
 
+def build_heldout_sets(heldout_dir):
+    """Our own held-out half (standard, evasion, adversarial, OOD) in the same schema, so every model family is scored by the
+    same code. Labels from the file when present; evasion rows are injections, adversarial and OOD rows are benign."""
+    d = Path(heldout_dir)
+    default = {"test.csv": None, "test_evasion.csv": 1, "test_adversarial.csv": 0, "test_ood.csv": 0}
+    names = {"test.csv": "heldout_standard", "test_evasion.csv": "heldout_evasion",
+             "test_adversarial.csv": "heldout_adversarial", "test_ood.csv": "heldout_ood"}
+    out = {}
+    for f, name in names.items():
+        p = next(iter(sorted(d.rglob(f))), None)
+        assert p is not None, f"{f} not found under {d}"
+        x = pd.read_csv(p)
+        if "label" not in x.columns:
+            x["label"] = default[f]
+        x["group"] = x["category"] if "category" in x.columns else "all"
+        out[name] = x[["text", "label", "group"]].reset_index(drop=True).assign(text=lambda y: y.text.astype(str))
+    return out
+
+
 def score_ours(texts, m, mode):
     import run_benchmark as rb
     sc = rb.score_texts([prenorm(t, mode) for t in texts], m)
@@ -106,34 +125,44 @@ def score_ours(texts, m, mode):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--pids-dir", required=True)
+    ap.add_argument("--pids-dir", default=None)
+    ap.add_argument("--heldout-dir", default=None, help="with --sets heldout: data/heldout_set")
+    ap.add_argument("--model-dir", default=None, help="local fine-tuned Hugging Face classifier (scored like a baseline, with --prenorm)")
     ap.add_argument("--l3")
     ap.add_argument("--faiss", default=str(REPO / "datasets" / "injection_index_v2_1.faiss"))
     ap.add_argument("--baseline", default=None)
     ap.add_argument("--prenorm", default="v2", choices=["none", "full", "v2"])
-    ap.add_argument("--sets", default="pids", choices=["pids", "extra"],
-                    help="pids: the evaluation sets; extra: PIDS validation sets for calibration plus deepset")
+    ap.add_argument("--sets", default="pids", choices=["pids", "extra", "heldout"],
+                    help="pids: the evaluation sets; extra: PIDS validation sets for calibration plus deepset; heldout: our held-out half")
     ap.add_argument("--guard-csv", nargs="*", default=[], help="CSVs whose texts must not appear in the deepset rows")
     ap.add_argument("--tag", required=True)
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--device", default="auto")
     a = ap.parse_args()
-    assert a.baseline or a.l3, "give --l3 or --baseline"
-    print("checksums:")
-    assert verify_manifest(a.pids_dir, names=(("val",) if a.sets == "extra" else
-                                              ("test", "hard_benign_test", "obfuscated_attacks", "domain_ood",
-                                               "structural_ood"))), "checksum mismatch: do not use this copy"
-    sets = build_sets(a.pids_dir) if a.sets == "pids" else build_extra_sets(a.pids_dir, a.guard_csv)
+    assert a.baseline or a.l3 or a.model_dir, "give --l3, --baseline or --model-dir"
+    if a.sets == "heldout":
+        sets = build_heldout_sets(a.heldout_dir)
+    else:
+        assert a.pids_dir, "--pids-dir is required"
+        print("checksums:")
+        assert verify_manifest(a.pids_dir, names=(("val",) if a.sets == "extra" else
+                                                  ("test", "hard_benign_test", "obfuscated_attacks", "domain_ood",
+                                                   "structural_ood"))), "checksum mismatch: do not use this copy"
+        sets = build_sets(a.pids_dir) if a.sets == "pids" else build_extra_sets(a.pids_dir, a.guard_csv)
     print({k: len(v) for k, v in sets.items()})
     rows = []
-    if a.baseline:
+    if a.baseline or a.model_dir:
         import torch
         from transformers import AutoModelForSequenceClassification, AutoTokenizer
         import run_baselines as bl
         device = "cuda" if torch.cuda.is_available() else "cpu"
-        spec = bl.DETECTORS[a.baseline]
-        tok = AutoTokenizer.from_pretrained(spec["tokenizer"])
-        model = AutoModelForSequenceClassification.from_pretrained(spec["repo"], **spec["kwargs"]).to(device).eval()
+        if a.model_dir:
+            tok = AutoTokenizer.from_pretrained(a.model_dir)
+            model = AutoModelForSequenceClassification.from_pretrained(a.model_dir).to(device).eval()
+        else:
+            spec = bl.DETECTORS[a.baseline]
+            tok = AutoTokenizer.from_pretrained(spec["tokenizer"])
+            model = AutoModelForSequenceClassification.from_pretrained(spec["repo"], **spec["kwargs"]).to(device).eval()
         idx = bl.injection_index(model.config.id2label)
     else:
         import run_benchmark as rb
@@ -141,8 +170,10 @@ def main():
                                            l3_subfolder="", no_l3=False))
     for name, df in sets.items():
         texts = df.text.tolist()
-        if a.baseline:
-            p = bl.score(texts, tok, model, idx, device)
+        if a.baseline or a.model_dir:
+            if a.model_dir:   # fine-tuned model: same front-end as ours
+                texts = [prenorm(t, a.prenorm) for t in texts]
+            p = bl.score(texts, tok, model, idx, device, max_len=256 if a.model_dir else 512)
             res = {"p3": p, "s2": np.zeros(len(p)), "b1": np.zeros(len(p), bool), "flag_l3": p >= 0.5,
                    "flag_cascade": p >= 0.5}
         else:

@@ -1,0 +1,50 @@
+{
+  "detector": "protectai_deberta_v2",
+  "start_weights": "protectai/deberta-v3-base-prompt-injection-v2",
+  "train": "data/aug/train_aug.csv",
+  "train_sha256": "a11457f043d0be7275dfc76e84c4aa0387a2c256c9e7ef4ad1fdfd9b9f10b5c8",
+  "val": "data/v2_1/val.csv",
+  "rows": 2736,
+  "seed": 1,
+  "epochs": 5,
+  "bs": 16,
+  "lr": 2e-05,
+  "wd": 0.01,
+  "warmup": 0.1,
+  "max_len": 256,
+  "fp16": false,
+  "selection": "last",
+  "eval_history": [
+    {
+      "epoch": 1.0,
+      "eval_loss": 0.00021437768009491265,
+      "eval_f1": 1.0
+    },
+    {
+      "epoch": 2.0,
+      "eval_loss": 0.00014332988939713687,
+      "eval_f1": 1.0
+    },
+    {
+      "epoch": 3.0,
+      "eval_loss": 2.2758029444958083e-05,
+      "eval_f1": 1.0
+    },
+    {
+      "epoch": 4.0,
+      "eval_loss": 3.199639468220994e-05,
+      "eval_f1": 1.0
+    },
+    {
+      "epoch": 5.0,
+      "eval_loss": 2.800398215185851e-05,
+      "eval_f1": 1.0
+    },
+    {
+      "epoch": 5.0,
+      "eval_loss": 2.800398215185851e-05,
+      "eval_f1": 1.0
+    }
+  ],
+  "val_f1_reloaded": 1.0
+}
