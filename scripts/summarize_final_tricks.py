@@ -9,7 +9,12 @@ import glob
 import json
 from pathlib import Path
 
+import sys
+
 import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from eval_metrics import sample_std  # noqa: E402
 
 SYSTEM = "ours cascade (t*=0.65)"
 
@@ -24,7 +29,7 @@ def aggregate(dirs, system=SYSTEM):
             row = {}
             for key in ("detection", "fpr", "bacc"):
                 v = [r["tricks"][mode][key][system][i] for r in runs]
-                row[key] = (float(np.mean(v)), float(np.std(v)))
+                row[key] = (float(np.mean(v)), sample_std(v))
             out[mode][t] = row
     return out, len(runs)
 

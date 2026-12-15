@@ -40,7 +40,7 @@ def summarize(df, prefix, flag="flag_cascade"):
         k, n = int(x["sum"].mean()), int(x["count"].iloc[0])
         lo, hi = wilson(k, n)
         rows.append({"set": s, "group": grp, "label": lab, "n": n, "runs": len(x), "rate": x["mean"].mean(),
-                     "std": x["mean"].std(ddof=0), "ci_lo": lo, "ci_hi": hi})
+                     "std": x["mean"].std(ddof=1) if len(x) > 1 else 0.0, "ci_lo": lo, "ci_hi": hi})
     for tag, x in g[~g.tag.str.startswith(prefix)].groupby("tag"):
         for _, r in x.iterrows():
             lo, hi = wilson(int(r["sum"]), int(r["count"]))

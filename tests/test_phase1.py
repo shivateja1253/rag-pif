@@ -114,7 +114,8 @@ def test_summarize_final_tricks_aggregates_over_models(tmp_path):
                "bacc": {SYSTEM: [1.0, v]}}
         (d / "robustness.json").write_text(json.dumps({"tricks": {"v2": blk}}))
     agg, n = aggregate([str(tmp_path / "m0"), str(tmp_path / "m1")])
-    assert n == 2 and abs(agg["v2"]["a"]["bacc"][0] - 0.9) < 1e-9 and abs(agg["v2"]["a"]["bacc"][1] - 0.1) < 1e-9
+    # Batch 2: standard deviations over models are SAMPLE standard deviations (ddof=1) everywhere, as in the paper: sd([0.8, 1.0]) = sqrt(0.02).
+    assert n == 2 and abs(agg["v2"]["a"]["bacc"][0] - 0.9) < 1e-9 and abs(agg["v2"]["a"]["bacc"][1] - 0.02 ** 0.5) < 1e-9
 
 
 def test_external_sets_and_checksums(tmp_path):

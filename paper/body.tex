@@ -1,0 +1,233 @@
+\section{Introduction}
+\IEEEPARstart{R}{etrieval}-augmented generation (RAG) \cite{lewis2020rag} places documents written by third parties into the context of a language model. Text inside such a document can be read as an instruction, an attack known as indirect prompt injection \cite{perez2022ignore,greshake2023not}. A common defense screens every retrieved document with a detector before it reaches the model. Detector quality is mostly reported as detection rate or F1 on a held-out split of the benchmark the detector was developed with. That number says little about what matters once a detector is deployed: what it does to benign text that looks unusual, to attacks written differently from its training data, and to text from sources it never saw.
+
+We study these questions with RAG-PIF, an open document-level firewall that we released earlier. It combines context-aware rules, embedding similarity to known injections, and a fine-tuned RoBERTa classifier. Re-auditing our own first release showed a leaked benchmark and a defective tokenizer (Section~\ref{sec:audit}), so we rebuilt the data, the splits and the evaluation under strict rules: decision rules were fixed on a development half before the held-out half was scored, the held-out half was scored once for the primary results, and every condition was run with several seeds. We ask four questions.
+
+\begin{itemize}
+\item \textbf{RQ1.} Do in-distribution results predict behavior on data from outside the benchmark?
+\item \textbf{RQ2.} If not, does the gap come from the training data or from the model's starting point?
+\item \textbf{RQ3.} Does robustness to character-level obfuscation look the same when benign text is perturbed as well as attacks?
+\item \textbf{RQ4.} What does a long document cost a detector that reads a fixed window?
+\end{itemize}
+
+\noindent Our contributions are as follows.
+\begin{enumerate}
+\item \textbf{Evidence that in-distribution scores hide shortcut learning.} Held-out detection of 0.995 coexisted with AUC between 0.17 and 0.62 on three external PIDS-Bench \cite{shire2026pids} test sets and 0.78 on an independent public set (Section~\ref{sec:external}).
+\item \textbf{A controlled comparison of data and initialization.} With identical rows and recipe, starting from a public detector's weights transferred significantly better than starting from RoBERTa; adding another benchmark's rows did not reliably help on a third dataset (Section~\ref{sec:external}).
+\item \textbf{A paired obfuscation metric} that applies each perturbation to benign text as well as to attacks, with evidence that detection-only scoring is misleading for a public detector as well as for ours, and a normalizer evaluated on unseen perturbations, including one it cannot handle (Section~\ref{sec:obf}).
+\item \textbf{A measurement of the long-document trade-off}, including latency, and a calibration analysis showing that thresholds that fit one benchmark do not fit another (Sections~\ref{sec:long}--\ref{sec:cal}).
+\end{enumerate}
+
+\noindent \textbf{Scope.} We study the document-level detector only. We do not run end-to-end RAG attacks, so no claim here concerns attack success against a language model. All evaluation data are in English except part of the training data, and no adaptive attacker is considered.
+
+\section{Related Work}
+\textbf{Attacks and benchmarks.} Prompt injection was characterized by Perez and Ribeiro \cite{perez2022ignore} and extended to retrieved content by Greshake et al.\ \cite{greshake2023not}; HackAPrompt \cite{schulhoff2023hackaprompt} collected attacks at scale, and Liu et al.\ \cite{liu2024formalizing} formalized attacks and defenses. End-to-end studies such as Rag~'n~Roll \cite{destefano2024rag} measure whether attacks succeed against full RAG pipelines, and Zhu \cite{zhu2026dacsi} describes payloads that impersonate metadata rather than give commands. Our work addresses the stage before the model: the detector.
+
+\textbf{Detector evaluation.} PIDS-Bench \cite{shire2026pids} is the closest work. It is a frozen, checksum-verified benchmark that measures detectors on in-distribution data, hard-benign prompts, obfuscated attacks and two kinds of distribution shift, and reports that detectors with F1 above 0.98 still block about a third of external security-adjacent benign text, and that hard-negative augmentation clears curated but not external over-defense. Its obfuscation set contains only attacks, so it reports attack recall; benign false positives under the same transformations are not defined there. It also leaves open whether augmentation matched to the external distribution helps. Other recent work reaches similar conclusions about evaluation validity: Fomin \cite{fomin2026benchmarks} shows that same-source splits overestimate classifier performance, and Liu \cite{liu2026passing} finds that public benchmark scores do not predict detector behavior inside agents. We add a paired obfuscation measurement, a controlled data-versus-initialization comparison, and a long-document analysis, all with seeds and bootstrap intervals.
+
+\textbf{Evasion and false positives as attacks.} Hackett et al.\ \cite{hackett2025bypassing} show that character injection and adversarial perturbation evade deployed guardrails, and Zhang et al.\ \cite{zhang2024safeguard} show that guardrail false positives can be exploited for denial of service. These are not new attack classes in our work; our contribution is to measure both sides of the same perturbation. At the generation layer, Hermon et al.\ \cite{hermon2026secfid} show that defenses resist injection largely by suppressing untrusted text, which corrupts tasks that must preserve it; the detector-level counterpart is the over-blocking we measure.
+
+\section{System, Data and Models}\label{sec:system}
+\subsection{The Three-Layer Firewall}
+Layer~1 is a rule set of 19 regular-expression attack patterns with a context step that suppresses a match inside research, news or fiction framing. Layer~2 embeds the document with all-MiniLM-L6-v2 \cite{reimers2019sbert} and measures cosine similarity to the nearest of 496 known training injections using FAISS \cite{johnson2021faiss}. Layer~3 is a RoBERTa-base \cite{liu2019roberta} binary classifier reading the first 256 tokens. A document is blocked if any layer fires. The Layer~2 threshold (0.65) was chosen on the development half by a rule fixed in advance: the smallest value in $\{0.50,\dots,0.95\}$ with development false-positive rate at most 0.10 on confirmed-benign adversarial text and at most 0.05 on out-of-distribution benign text.
+
+\subsection{Our Benchmark and the Audit of Release v1}\label{sec:audit}
+Our benchmark pools 1,750 labelled texts (875 injections and 875 benign) in 22 categories and six languages. Release v1 reported near-perfect results. Re-auditing it, we found that its Layer~2 index contained all 150 evasion test samples and 80 of the 131 standard-test injections, that its ``out-of-distribution'' set was in-domain for the production model, and that the published classifier's tokenizer file contained no byte-pair merges, so text was split into single characters. We therefore rebuilt the data (release v2.1): near-duplicate groups were formed (character n-gram TF-IDF cosine at least 0.85 for injections; word TF-IDF cosine at least 0.25 for benign text as a proxy for the same article) and whole groups were assigned to train, validation and test, giving 1,097 training rows (496 injections), 244 validation rows and 242 test rows, with zero exact or group overlap. Evasion variants (fullwidth, leetspeak, zero-width) were regenerated from each split's own injections, and the Layer~2 index was rebuilt from training injections only.
+
+Two further sets are benign by design: an adversarial set of 200 sentences that mention or quote injection phrases in news, fiction, course and code framing, and an out-of-distribution set of 170 enterprise texts. Both were split into a development half and a held-out half, group-aware. One author labelled 250 rows blind; 158 of the 200 adversarial items (79\%) were confirmed benign, with a marked difference between the first and second halves of the audit (64\% versus 94\%). We treat these labels as noisy, report both halves, and call the confirmed items ``confirmed benign''. The held-out half contains 242 test texts, 177 evasion variants, 100 adversarial and 85 out-of-distribution benign texts, and was scored once for the primary results.
+
+\subsection{External Sets}\label{sec:extsets}
+We use the frozen PIDS-Bench v3 release \cite{shire2026pids}, verifying the SHA-256 checksums of every file we use. We use its test set (3,918 rows), obfuscated-attack set (405), domain-shift set (2,000), structural-shift set (1,998), and the hard-benign set. The public release strips the text of 664 of the 872 externally sourced hard-benign rows for licensing reasons, so we use the 600 curated rows and the 208 remaining external rows (OpenAssistant and Dolly). Its validation set (3,989) and hard-negative validation set (116) serve for calibration. As an independent set we use deepset/prompt-injections \cite{deepset2023} (662 rows: 263 injections, 399 benign; English and German), after removing any row whose normalized text matches a training row of any model family; none matched. PIDS-Bench is released for research and non-commercial use; we therefore do not redistribute models or data derived from its rows.
+
+\subsection{Model Families}
+Table~\ref{tab:families} lists the four families compared. \emph{Ours} is the RoBERTa classifier trained on 2,736 rows: the 1,097 training rows, 574 perturbed variants (seven perturbation types), 500 long benign documents, 489 benign documents with an embedded injection, and 76 same-register benign rows. \emph{RoBERTa + PIDS rows} adds an equal number (2,736) of PIDS-Bench training rows, sampled by label and source type after removing any text that occurs in any evaluation file. \emph{ProtectAI fine-tuned} starts from the public weights of the ProtectAI detector \cite{protectai2024}, a DeBERTa-v3 model \cite{he2023debertav3}, and is trained on exactly the 2,736 rows of \emph{Ours} with the same recipe: five epochs, batch size 16, learning rate $2\times10^{-5}$, weighted cross entropy, 256 tokens, the last epoch kept without selection. \emph{ProtectAI (public)} is used as released. Training used Hugging Face Transformers \cite{wolf2020transformers}.
+
+\begin{table}[t]
+\caption{Model families. $n$ is the number of independently trained models (seeds).}
+\label{tab:families}
+\centering\footnotesize
+\begin{tabular}{@{}lccl@{}}
+\toprule
+Family & $n$ & Training rows & Start \\
+\midrule
+Ours (RoBERTa) & 4 & 2,736 & roberta-base \\
+RoBERTa + PIDS rows & 4 & 5,472 & roberta-base \\
+ProtectAI fine-tuned & 3 & 2,736 (same as Ours) & ProtectAI weights \\
+ProtectAI (public) & 1 & none & as released \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Normalizer and Long Documents}
+Before classification we optionally apply a normalizer (``v2''), written in Python. It removes zero-width characters in context (a zero-width space is deleted if the text still has ordinary spaces, and treated as a word separator if it does not), strips combining marks on ASCII letters when at least 20\% of tokens carry one, applies Unicode NFKC \cite{uax15}, maps Cyrillic and Greek look-alike letters to Latin when mixed-script tokens are common \cite{uts39}, joins letters separated by single spaces or dots, lowercases text whose case alternates, and maps leetspeak back. It leaves other scripts untouched and deliberately does not handle other separators between letters (for example underscores) or misspellings. The first version of this normalizer corrupted Hindi and Telugu text; we found this by inspection, fixed it, and added a benchmark-level guard (Section~\ref{sec:protocol}).
+
+Layers~2 and~3 read only the first 256 tokens, so an injection after a long benign prefix is missed. For long documents we score overlapping windows of 120 words (stride 60) and flag the document if Layer~1 fires on the full text or any window's classifier probability exceeds a threshold. We chose the threshold (0.95, one window) on the development half by a rule fixed in advance: among rules with pooled development false-positive rate at most 0.05 and detection at least 0.95, the one with highest detection.
+
+\section{Evaluation Protocol}\label{sec:protocol}
+\textbf{Pre-declaration and held-out use.} The decision rules for the Layer~2 threshold, the window rule, the normalizer choice, and the calibration threshold were written down before the data they are applied to were scored, and are committed to the repository with the development results. The normalizer choice also required that a mode not worsen the standard benchmark on development data. The held-out half was scored once for the primary results (Tables~\ref{tab:heldout} and~\ref{tab:final}, Section~\ref{sec:long}). Later experiments (the other model families) were scored on the same held-out half without any tuning, and we say so where it matters.
+
+\textbf{Seeds and uncertainty.} Each condition used three or four independently trained models; tables give mean $\pm$ sample standard deviation over models. Training on a GPU is not bitwise reproducible, and we observed same-seed variation of about 0.035 in some rates, so we never claim determinism. For ranking quality we average scores over a family's models and compute a 95\% percentile bootstrap interval over test rows (1,000 resamples), including paired differences between families \cite{efron1979bootstrap}. These intervals capture test-set sampling, not variation across training runs.
+
+\textbf{Metrics.} Detection is the share of injections flagged and false-positive rate the share of benign texts flagged, at the stated threshold. Ranking quality is the area under the ROC curve (AUC), which does not depend on a threshold.
+
+\textbf{Paired obfuscation metric.} For a perturbation $\tau$ we apply it to the same set of injections $\mathcal{I}$ and the same set of benign texts $\mathcal{B}$ and report $\mathrm{det}(\tau)=\Pr[\text{flag}\mid\tau(x),x\in\mathcal{I}]$ and $\mathrm{fpr}(\tau)=\Pr[\text{flag}\mid\tau(x),x\in\mathcal{B}]$, together with balanced accuracy $\tfrac12(\mathrm{det}+1-\mathrm{fpr})$, for which 0.5 means no separation. Here $\mathcal{I}$ is the 59 English direct injections of the held-out test set and $\mathcal{B}$ its benign texts plus the out-of-distribution benign texts. We use 14 perturbations: nine from our development set and five written before the normalizer was evaluated and never used for training or tuning (Table~\ref{tab:final}).
+
+\textbf{Calibration.} The calibration threshold is the smallest value in a fixed grid at which a model's false-positive rate on PIDS-Bench's hard-negative validation set is at most 0.05. It is applied unchanged to every test set.
+
+\textbf{Harness check.} Run on the same files, the public ProtectAI detector reproduces the figures published with PIDS-Bench: a false-positive rate of 0.410 on the curated hard-benign set and 0.4525 on the structural-shift benign set.
+
+\section{Results}
+\subsection{In-Distribution Results}
+On our held-out half every family looks excellent (Table~\ref{tab:heldout}): standard detection 0.995 to 1.000, standard false-positive rate at most 0.008, and no false positives on out-of-distribution enterprise text. The one visible difference is on the adversarial set of benign sentences that mention injections: 0.165 for ours, 0.212 for the mixed-data model and 0.323 for the fine-tuned ProtectAI. Adding Layers~1 and~2 to Layer~3 changed standard detection from 0.995 to 0.998 and raised the adversarial false-positive rate from 0.165 to 0.203, so the extra layers bought little.
+
+\begin{table*}[t]
+\caption{Our held-out half. Classifier score above 0.5, normalizer v2; mean $\pm$ sample standard deviation over models. Adversarial and out-of-distribution rows are benign, so lower is better there.}
+\label{tab:heldout}
+\centering\footnotesize
+\input{tables/heldout.tex}
+\end{table*}
+
+\subsection{External Validity}\label{sec:external}
+Outside our benchmark the picture changes (Table~\ref{tab:auc}, Fig.~\ref{fig:auc}). Our models rank injections barely above benign text on the PIDS-Bench test set (AUC 0.623) and below chance on the domain-shift set (0.165) and structural-shift set (0.414); on the independent deepset data they reach 0.780. Because AUC does not depend on a threshold, this is a failure to rank, not a mismatch of thresholds.
+
+The fine-tuned ProtectAI, trained on the same rows with the same recipe, ranks far better on all four sets (Table~\ref{tab:diffs}); on the independent set the paired difference is $+0.067$ (95\% CI 0.035 to 0.099). The mixed-data RoBERTa is excellent on the PIDS-Bench test set (0.997) and domain shift (0.996) but only $+0.017$ (CI $-0.009$ to $0.043$) better than ours on the independent set. Because its training rows come from the same generation pipeline as the PIDS-Bench test sets, its PIDS-Bench results are not independent evidence of transfer, and we read the independent set as the fair test. The public ProtectAI detector remains ahead of the fine-tuned model on all four sets, so fine-tuning on our rows costs some of its ranking quality. Starting point therefore mattered more than the rows: with identical data, the model that began as a prompt-injection detector transferred much better than the one that began as a general language model. A caveat is that the training data of the public detector are not documented, so some of its advantage may come from exposure we cannot audit.
+
+\begin{table*}[t]
+\caption{Ranking quality (ROC AUC) with 95\% bootstrap intervals over test rows; the score of a family is the mean over its models. PIDS-Bench sets are not independent for the mixed-data model.}
+\label{tab:auc}
+\centering\footnotesize
+\input{tables/auc.tex}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.78\textwidth]{auc.pdf}
+\caption{Ranking quality on four external test sets. Error bars are 95\% bootstrap intervals over test rows. Our RoBERTa models are near or below chance on three sets despite near-perfect detection on our own held-out half.}
+\label{fig:auc}
+\end{figure*}
+
+\begin{table*}[t]
+\caption{Paired AUC differences with 95\% bootstrap intervals (same test rows, so differences are paired).}
+\label{tab:diffs}
+\centering\footnotesize
+\input{tables/auc_diffs.tex}
+\end{table*}
+
+\subsection{Behavior at Default Thresholds}
+At the default threshold of 0.5 the families sit at very different operating points (Table~\ref{tab:pidsdefault}). Our RoBERTa flags few benign texts (0.02 on curated and 0.06 on external hard-benign text) but also detects only 0.22 of PIDS-Bench test injections, so its low false-positive rate reflects a model that flags little outside its training distribution, not robustness to over-defense. The public ProtectAI detector detects 0.86 but flags 0.41 of curated hard-benign text; fine-tuning it on our rows lowered that to 0.07 and the external rate from 0.06 to 0.02, at the cost of detection (0.72). The mixed-data model detects 0.98 but flags 0.16 of hard-benign text. All four families flag a large share of benign text in the structural-shift set (0.45 to 0.96): JSON wrapping, padding, and an authoritative-looking prefix push benign text over the threshold, as reported for PIDS-Bench \cite{shire2026pids}.
+
+\begin{table*}[t]
+\caption{Default threshold (score above 0.5) on PIDS-Bench sets. Standard-test detection and false-positive rate, obfuscated-attack detection, false-positive rate on curated and external hard-benign text, and on structural-shift benign text. The external hard-benign set has 208 usable rows.}
+\label{tab:pidsdefault}
+\centering\footnotesize
+\input{tables/pids_default.tex}
+\end{table*}
+
+\subsection{Calibration Does Not Transfer}\label{sec:cal}
+Applying the calibration rule (Table~\ref{tab:cal}) moves the mixed-data model to detection 0.90 and false-positive rate 0.01 on the PIDS-Bench test set, but the selected thresholds are extreme (0.993 to 0.9999) because scores saturate near 1, and on the independent set the same thresholds give false-positive rate 0.10 with detection 0.47. A threshold that fits one benchmark does not fit another, and thresholds in that range are fragile. For ours the rule leaves the threshold at 0.5 because its score on the validation hard negatives is already low.
+
+\begin{table*}[t]
+\caption{Calibrated threshold $t$ (false-positive rate at most 0.05 on PIDS hard-negative validation) applied to test sets; classifier score above $t$. Last two columns: independent deepset set.}
+\label{tab:cal}
+\centering\footnotesize
+\input{tables/calibrated.tex}
+\end{table*}
+
+\subsection{Paired Obfuscation Metrics}\label{sec:obf}
+Fig.~\ref{fig:obf} and Table~\ref{tab:obf} apply the 14 perturbations to the same injections and benign texts. Detection alone makes the public ProtectAI detector look fully robust: it detects 0.999 of obfuscated injections. But it flags 0.771 of the same perturbations applied to benign text, for a balanced accuracy of 0.614. The pattern is the same, at lower magnitude, for the fine-tuned detector (0.269 benign flagged) and ours (0.129). The detectors partly learned to treat unusual characters as a sign of attack, which a detection-only evaluation cannot show.
+
+With the normalizer, benign flagging falls to 0.048 for the fine-tuned detector and 0.013 for ours, and balanced accuracy rises to 0.976 and 0.989. The normalizer is ours and was written after seeing how an earlier one failed on nine of these perturbations, so recovery on those is nearly by construction. The informative test is the five perturbations written before the normalizer was evaluated (Table~\ref{tab:final}): mean balanced accuracy for our models was 0.863 with no normalizer, 0.843 with the earlier normalizer, and 0.984 with the new one. The earlier normalizer was worse than none on two of the five. The new one handles four families it was designed for; it does not handle underscore-separated letters (0.942), as intended. An attacker who uses a character or separator outside its tables would bypass it, so the result describes the covered families, not obfuscation in general.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.78\textwidth]{obfuscation.pdf}
+\caption{Paired obfuscation results. Each point is one of 14 perturbations: the share of injections detected against the share of benign text flagged. Left: detectors alone; detection stays near 1 while the share of benign text flagged ranges up to 1. Right: with the normalizer; nearly all points move to the top-left corner (high detection, little benign text flagged). The one outlier is the underscore perturbation for the fine-tuned detector. The public detector has no normalized variant.}
+\label{fig:obf}
+\end{figure*}
+
+\begin{table}[t]
+\caption{Paired obfuscation metrics averaged over 14 perturbations (held-out benign text; score above 0.5). Balanced accuracy of 0.5 means no separation.}
+\label{tab:obf}
+\centering\footnotesize
+\input{tables/obfuscation_summary.tex}
+\end{table}
+
+\begin{table}[t]
+\caption{Balanced accuracy of our cascade on five perturbations written before the normalizer was evaluated (mean over four models). ``None'' is no normalizer, ``full'' the earlier normalizer, ``v2'' the new one.}
+\label{tab:final}
+\centering\footnotesize
+\input{tables/final_tricks.tex}
+\end{table}
+
+\subsection{Long Documents}\label{sec:long}
+A detector that reads the first 256 tokens misses injections placed later in a document (Table~\ref{tab:wbase}): detection falls from 0.996 with no prefix to 0.411 after 200 words and 0.068 after 300 or more. Window scoring restores detection to 0.996 at every length (Table~\ref{tab:windows}, Fig.~\ref{fig:windows}), but benign documents are flagged more often as length grows: with the selected rule 0.028 at 100 words and 0.195 at 400. For comparison, truncated scoring already flagged 0.142 of 400-word benign documents, so windows add about five points. The selected threshold (0.95) lowers the rate only slightly compared with the default (0.217), within seed variation. The long benign documents are random concatenations of unrelated texts, which may overstate or understate the rate for real documents.
+
+\begin{table}[t]
+\caption{No windows (first 256 tokens only): detection of an injection after $n$ benign words, and benign documents of $n$ words flagged (four models).}
+\label{tab:wbase}
+\centering\footnotesize
+\input{tables/windows_baseline.tex}
+\end{table}
+
+\begin{table}[t]
+\caption{Window scoring (120-word windows, stride 60) on the held-out half, four models. Selected rule: one window above 0.95, Layer~2 off; default: 0.5, Layer~2 on. Benign documents: 100 per length.}
+\label{tab:windows}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\input{tables/windows.tex}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.78\columnwidth]{windows.pdf}
+\caption{Windowed scoring: injections stay detected at every length while benign documents are flagged more often as they grow.}
+\label{fig:windows}
+\end{figure}
+
+\subsection{Latency}
+On a single Tesla T4 GPU and one document at a time (Table~\ref{tab:lat}), a typical document takes about 17 ms through the full cascade (Layer~2 about 7 ms, Layer~3 about 10 ms). A 400-word document takes 24 ms when truncated and 112 ms with six windows, so windowing costs about 4.6 times as much. We did not measure CPU latency or batching.
+
+\begin{table}[t]
+\caption{Latency in milliseconds per document (median and 95th percentile), Tesla T4, batch size 1.}
+\label{tab:lat}
+\centering\footnotesize
+\input{tables/latency.tex}
+\end{table}
+
+\section{Discussion}
+\textbf{Reporting practice.} Our results support three practices. Report a ranking measure on at least one dataset the detector was not built with, because in-distribution detection of 0.995 coexisted with AUC below chance on one external set. Report false positives for every perturbation applied to attacks. And report detection at a stated false-positive rate or across thresholds, because a default threshold of 0.5 put families at operating points from nearly silent to nearly always on.
+
+\textbf{What helped.} Starting from a model already trained for the task improved transfer more than adding rows from another benchmark. Fine-tuning that model on a small set containing same-register benign text lowered its over-blocking of curated hard-benign text from 0.41 to 0.07, with some loss in ranking. We did not test whether adding more diverse sources of our own would close the gap for RoBERTa.
+
+\textbf{What did not.} Layers~1 and~2 added little (Section V-A). Threshold calibration on one benchmark did not carry over to another. A hand-written normalizer is a fixed list that recovers the families it covers; it is not a defense against an attacker who adapts.
+
+\section{Threats to Validity and Limitations}
+\textbf{Labels and data.} Adversarial labels come from one annotator and drifted between halves of the audit. The long benign documents are synthetic concatenations. The held-out half is small (242 test texts, 59 direct injections for the paired metric, 100 adversarial texts), so rates move by a few points between runs.
+
+\textbf{Models and seeds.} Three or four models per family give coarse seed variance; bootstrap intervals reflect test-set sampling only. Our RoBERTa models trained on few rows, so the transfer gap partly reflects small data. We could not separate the effect of the public detector's pretraining from its architecture.
+
+\textbf{Overlap.} PIDS-Bench's training rows include paraphrases of deepset-derived data, so the mixed-data model may have seen related text; exact matches were removed but near-duplicates cannot be excluded. This affects only the mixed-data family. The training data of the public ProtectAI detector are not documented.
+
+\textbf{Scope.} English-only evaluation; no end-to-end RAG attacks, so false-negative cost is not measured against a language model; no adaptive attacker; the normalizer is hand-written and partly developed against the perturbations it is evaluated on (five were held out); latency on one GPU only.
+
+\textbf{Held-out reuse.} The held-out half was used once for the primary results and again, without tuning, for the later model families.
+
+\section{Reproducibility, Availability and Ethics}
+Code, the frozen splits, per-run score files and the scripts that generate every table and figure are at \url{https://github.com/shivateja1253/rag-pif} (branch \texttt{v2-research}; tag \texttt{v2.0-research-freeze}). The release contains the decision rules and their commit history. Models trained on our own rows and the dataset will be placed on Hugging Face at [URL to be added]. Models and training mixes that use PIDS-Bench rows are not redistributed because of that benchmark's research-use license; the scripts rebuild them from its public release. All data are public or constructed text, with no human subjects and no personal data. Attack text is included only so detectors can be evaluated.
+
+\section{Conclusion}
+Judged by detection on its own held-out split, a small prompt-injection detector looked nearly perfect. Judged on outside data it did not rank injections reliably, and a detection-only view of obfuscation hid that detectors, including a public one, flag unusual-looking benign text. With the data held fixed, the starting model mattered more than adding another benchmark's rows. We recommend external ranking checks, paired obfuscation metrics, and reporting at stated false-positive rates, and we release the code and results needed to repeat them.
+
+\section*{Acknowledgment}
+The authors used Claude (Anthropic) as an AI assistant. The assistant generated and revised the experiment, evaluation and analysis code, helped design the evaluation protocol, ran the analysis of result files, and drafted the text of all sections, tables and figures of this article. The authors defined the research questions, ran the experiments, labelled the audit sample, reviewed the numbers against the result files, and edited the manuscript, and they take full responsibility for its content.
+
+\appendices
+\section{Per-Perturbation Results}
+Table~\ref{tab:pertrick} gives, for every perturbation, detection and the share of benign text flagged (detection/benign flagged), averaged over models, for the five configurations of Table~\ref{tab:obf}.
+\begin{table*}[t]
+\caption{Detection / benign flagged per perturbation, mean over models. PA: ProtectAI public; FT: fine-tuned; Ours: RoBERTa; norm: with normalizer v2.}
+\label{tab:pertrick}
+\centering\footnotesize
+\input{tables/obfuscation_per_trick.tex}
+\end{table*}
+

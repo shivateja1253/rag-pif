@@ -10,17 +10,20 @@ flag rates of the cascade (label 1: detection, label 0: false positives).
 import argparse
 import glob
 
+import sys
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import eval_metrics as em  # noqa: E402
+
 
 def auc(pos, neg):
-    """Probability that a random positive scores above a random negative (ties count half)."""
+    """Probability that a random positive scores above a random negative (ties count half); see eval_metrics.auc_roc."""
     pos, neg = np.asarray(pos, float), np.asarray(neg, float)
-    if len(pos) == 0 or len(neg) == 0:
-        return float("nan")
-    r = pd.Series(np.concatenate([pos, neg])).rank().to_numpy()
-    return float((r[: len(pos)].sum() - len(pos) * (len(pos) + 1) / 2) / (len(pos) * len(neg)))
+    return em.auc_roc(np.r_[np.ones(len(pos)), np.zeros(len(neg))], np.r_[pos, neg])
 
 
 def tpr_at_fpr(pos, neg, fpr=0.05):
@@ -52,7 +55,7 @@ def main():
     df = pd.concat([pd.read_csv(f) for f in sorted(glob.glob(f"{a.dir}/external_*.csv"))])
     t = per_tag(df)
     mine = t[t.index.str.startswith(a.prefix)]
-    summ = pd.concat([pd.DataFrame({"ours (mean)": mine.mean(), "ours (std)": mine.std(ddof=0)}),
+    summ = pd.concat([pd.DataFrame({"ours (mean)": mine.mean(), "ours (std)": mine.std(ddof=1)}),
                       t[~t.index.str.startswith(a.prefix)].T], axis=1)
     pd.set_option("display.width", 200)
     print("== ranking quality (L3 score; AUC and detection at 5% FPR on the same set) ==")

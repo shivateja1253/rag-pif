@@ -1,0 +1,10 @@
+\begin{tabular}{@{}lcccccccc@{}}
+\toprule
+ & $t$ & Test det. & Test FPR & Obf.\ det. & Curated FPR & Struct.\ FPR & deepset det. & deepset FPR \\
+\midrule
+ProtectAI (public) & 0.9999 & 0.76 & 0.04 & 0.81 & 0.17 & 0.18 & 0.21 & 0.00 \\
+ProtectAI fine-tuned & 0.9930 & 0.66\,$\pm$\,0.04 & 0.04\,$\pm$\,0.00 & 0.72\,$\pm$\,0.05 & 0.04\,$\pm$\,0.02 & 0.54\,$\pm$\,0.09 & 0.50\,$\pm$\,0.04 & 0.04\,$\pm$\,0.01 \\
+RoBERTa + PIDS rows & 0.9997 & 0.90\,$\pm$\,0.05 & 0.01\,$\pm$\,0.00 & 0.75\,$\pm$\,0.09 & 0.07\,$\pm$\,0.05 & 0.59\,$\pm$\,0.25 & 0.47\,$\pm$\,0.17 & 0.10\,$\pm$\,0.12 \\
+Ours (RoBERTa) & 0.5000 & 0.22\,$\pm$\,0.03 & 0.07\,$\pm$\,0.01 & 0.29\,$\pm$\,0.05 & 0.02\,$\pm$\,0.02 & 0.96\,$\pm$\,0.01 & 0.74\,$\pm$\,0.02 & 0.42\,$\pm$\,0.07 \\
+\bottomrule
+\end{tabular}

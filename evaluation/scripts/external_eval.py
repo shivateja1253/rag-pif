@@ -130,6 +130,26 @@ def build_trick_sets(heldout_dir):
     return {"tricks": pd.DataFrame(rows, columns=["text", "label", "group"])}
 
 
+def assemble(df, name, tag, res):
+    """One result frame per evaluated set. Every prediction column must have exactly one entry per input row, in input order
+    (rows are never reordered or dropped), and Layer 1's verdict is kept so the cascade can be ablated layer by layer."""
+    cols = {"p3": np.asarray(res["p3"], float), "s2": np.asarray(res["s2"], float), "l1": np.asarray(res["b1"], bool),
+            "flag_l3": np.asarray(res["flag_l3"], bool), "flag_cascade": np.asarray(res["flag_cascade"], bool)}
+    bad = {k: len(v) for k, v in cols.items() if len(v) != len(df)}
+    assert not bad, f"prediction/label length mismatch for {name}: {bad} vs {len(df)} rows"
+    return df.reset_index(drop=True).assign(set=name, tag=tag, **cols)
+
+
+def input_files(a):
+    d = Path(a.pids_dir) if a.pids_dir else None
+    if a.sets == "pids":
+        return [d / FILES[n] for n in ("test", "hard_benign_test", "obfuscated_attacks", "domain_ood", "structural_ood")]
+    if a.sets == "extra":
+        return [d / FILES["val"], d / "hard_negative_val.csv"]
+    return [next(iter(sorted(Path(a.heldout_dir).rglob(f))), Path(f)) for f in
+            ("test.csv", "test_evasion.csv", "test_adversarial.csv", "test_ood.csv")]
+
+
 def score_ours(texts, m, mode):
     import run_benchmark as rb
     sc = rb.score_texts([prenorm(t, mode) for t in texts], m)
@@ -189,16 +209,21 @@ def main():
             if a.model_dir:   # fine-tuned model: same front-end as ours
                 texts = [prenorm(t, a.prenorm) for t in texts]
             p = bl.score(texts, tok, model, idx, device, max_len=256 if a.model_dir else 512)
-            res = {"p3": p, "s2": np.zeros(len(p)), "b1": np.zeros(len(p), bool), "flag_l3": p >= 0.5,
-                   "flag_cascade": p >= 0.5}
+            res = {"p3": p, "s2": np.zeros(len(p)), "b1": np.zeros(len(p), bool), "flag_l3": p > 0.5,   # strict inequality, same convention as our models (eval_metrics.flags)
+                   "flag_cascade": p > 0.5}
         else:
             res = score_ours(texts, m, a.prenorm)
-        rows.append(df.assign(set=name, tag=a.tag, **{k: res[k] for k in ("p3", "s2", "flag_l3", "flag_cascade")}))
+        rows.append(assemble(df, name, a.tag, res))
         print(f"  scored {name} ({len(df)})", flush=True)
     out = Path(a.out_dir)
     out.mkdir(parents=True, exist_ok=True)
     pd.concat(rows).drop(columns=["text"]).to_csv(out / f"external_{a.tag}.csv", index=False)
-    print("wrote", out / f"external_{a.tag}.csv")
+    from provenance import write_meta
+    from config import load as load_config
+    write_meta(out / f"external_{a.tag}.meta.json", data_files=input_files(a),
+               extra={"tag": a.tag, "sets": a.sets, "prenorm": a.prenorm, "n_rows": {k: len(v) for k, v in sets.items()},
+                      "model": a.l3 or a.model_dir or a.baseline, "config": load_config()})
+    print("wrote", out / f"external_{a.tag}.csv", "(+ .meta.json provenance)")
 
 
 if __name__ == "__main__":

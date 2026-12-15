@@ -13,6 +13,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import windows_rule as wr  # noqa: E402
+from eval_metrics import sample_std  # noqa: E402
 
 
 def main():
@@ -31,8 +32,8 @@ def main():
         for n in sorted(per[0]):
             det = [p[n][0] for p in per if p[n][0] is not None]
             fpr = [p[n][1] for p in per if p[n][1] is not None]
-            d = f"{np.mean(det):.3f} +- {np.std(det):.3f}" if det else "-"
-            f = f"{np.mean(fpr):.3f} +- {np.std(fpr):.3f}" if fpr else "-"
+            d = f"{np.mean(det):.3f} +- {sample_std(det):.3f}" if det else "-"
+            f = f"{np.mean(fpr):.3f} +- {sample_std(fpr):.3f}" if fpr else "-"
             print(f"{n:>6}{d:>18}{f:>20}")
 
 

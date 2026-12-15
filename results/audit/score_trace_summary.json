@@ -1,0 +1,21 @@
+{
+  "score_definition": "p3 = softmax(logits)[class 1]; class 1 = injection; flagged iff p3 > 0.5 (strict)",
+  "domain_shift_original_models": {
+    "n_injections": 1000,
+    "n_benign": 1000,
+    "median_injection_score_mean_over_runs": 0.00010778636897155616,
+    "median_benign_score": 0.0001537609405204004,
+    "share_injections_flagged": 0.018,
+    "share_benign_flagged": 0.053,
+    "share_injections_with_score_below_0.001": 0.969
+  },
+  "in_distribution_detection_per_run": {
+    "ours_s1": 1.0,
+    "ours_s2": 0.990990990990991,
+    "ours_s3": 0.990990990990991,
+    "ours_s42": 1.0
+  },
+  "in_distribution_detection_mean": 0.9954954954954955,
+  "flag_consistency_disagreements": 0,
+  "rows_checked": 244400
+}
